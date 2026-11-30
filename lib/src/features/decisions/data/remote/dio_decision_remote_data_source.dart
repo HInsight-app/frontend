@@ -9,15 +9,14 @@ import 'api_json.dart';
 import 'decision_remote_data_source.dart';
 
 /// Calls the backend's decision and tag endpoints through the shared Dio
-/// (which adds the login token and watches the connection). Set
-/// DECISION_API=live in .env to use it.
+/// (which adds the login token and watches the connection).
 class DioDecisionRemoteDataSource implements DecisionRemoteDataSource {
   DioDecisionRemoteDataSource(this.dio);
 
   final Dio dio;
 
-  static const _unreadable =
-      ApiException('The server sent a reply the app could not read.');
+  // The backend gives Gemini up to 45 seconds.
+  static const _aiTimeout = Duration(seconds: 60);
 
   @override
   Future<RemoteDecisionIds> createDecision(
@@ -33,20 +32,7 @@ class DioDecisionRemoteDataSource implements DecisionRemoteDataSource {
                 '${decision.createdAt.microsecondsSinceEpoch}',
           }),
         ));
-    final ids = _parse(() => idsFromJson(_map(body), decision));
-    if (decision.outcome == null) return ids;
-    // POST /decisions ignores the outcome, so a decision committed before
-    // its first sync is sent again whole.
-    return updateDecision(
-      decision.copyWith(
-        serverId: ids.id,
-        options: [
-          for (final o in decision.options)
-            o.copyWith(serverId: ids.optionIds[o.key] ?? o.serverId),
-        ],
-      ),
-      tagServerIds: tagServerIds,
-    );
+    return _parse(() => idsFromJson(_map(body), decision));
   }
 
   @override
@@ -62,11 +48,16 @@ class DioDecisionRemoteDataSource implements DecisionRemoteDataSource {
   }
 
   @override
-  Future<void> deleteDecision(String serverId, {required DateTime updatedAt}) =>
-      _send(() => dio.post<Object?>(
-            '/decisions/$serverId/delete',
-            data: {'local_updated_at': timestampToApi(updatedAt)},
-          ));
+  Future<void> deleteDecision(
+    String serverId, {
+    required DateTime updatedAt,
+  }) async {
+    final body = await _send(() => dio.post<Object?>(
+          '/decisions/$serverId/delete',
+          data: {'local_updated_at': timestampToApi(updatedAt)},
+        ));
+    _parse(() => _map(body));
+  }
 
   @override
   Future<String> createEvaluation(
@@ -96,18 +87,22 @@ class DioDecisionRemoteDataSource implements DecisionRemoteDataSource {
       final body = await _send(() => dio.post<Object?>(
             '/decisions/$decisionServerId/insights',
             data: {'trigger_context': enumToApi(trigger)},
+            options: Options(receiveTimeout: _aiTimeout),
           ));
       return _parse(() => insightFromJson(_map(body)));
     } on ApiException catch (e) {
       final message = _insightErrors[e.statusCode];
       if (message == null) rethrow;
-      throw ApiException(message, statusCode: e.statusCode);
+      throw ApiException(message,
+          statusCode: e.statusCode, isNotFound: e.isNotFound);
     }
   }
 
   static const _insightErrors = {
     400: 'The AI needs your evaluation of this decision first. Please try '
         'again once it has synced.',
+    404: "The server couldn't run the AI check. Its AI may not be switched on "
+        'yet.',
     429: "You've reached today's limit of AI checks. Please try again "
         'tomorrow.',
     502: "The AI couldn't analyse this decision just now. Please try again "
@@ -150,8 +145,11 @@ class DioDecisionRemoteDataSource implements DecisionRemoteDataSource {
   }
 
   @override
-  Future<void> deleteTag(String serverId) =>
-      _send(() => dio.post<Object?>('/tags/$serverId/delete'));
+  Future<void> deleteTag(String serverId) async {
+    final body =
+        await _send(() => dio.post<Object?>('/tags/$serverId/delete'));
+    _parse(() => _map(body));
+  }
 
   @override
   Future<List<RemoteDecision>> pullDecisions({DateTime? since}) async {
@@ -187,9 +185,9 @@ class DioDecisionRemoteDataSource implements DecisionRemoteDataSource {
     try {
       return read();
     } on TypeError {
-      throw _unreadable;
+      throw ApiException.unreadable;
     } on FormatException {
-      throw _unreadable;
+      throw ApiException.unreadable;
     }
   }
 

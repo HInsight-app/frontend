@@ -17,6 +17,8 @@ import '../remote/decision_remote_data_source.dart';
 /// server's changes, as the paper describes in III-F:
 ///
 /// - pendingCreate: POST, then store the returned server ids and mark synced.
+///   The server may already have it from a try whose reply was lost, so a
+///   decision changed since it was created is sent whole afterwards.
 /// - pendingUpdate: POST /sync with the local updated_at. On 409 Conflict the
 ///   server's copy is newer, so it replaces the one on the device.
 /// - pendingDelete: POST /delete, then remove the record from the device.
@@ -198,26 +200,33 @@ class SyncRepositoryImpl implements SyncRepository {
 
   Future<void> _pushDecision(Decision d, _Log log) async {
     if (d.syncStatus == SyncStatus.pendingDelete) {
-      if (d.serverId != null) {
-        // 404: the server doesn't have it either, which is what we want.
-        await _ignoreNotFound(
-            () => remote.deleteDecision(d.serverId!, updatedAt: d.updatedAt));
-        log.accepted();
-      }
+      final serverId = d.serverId ?? await _serverIdToDelete(d);
+      // 404: the server doesn't have it either, which is what we want.
+      await _ignoreNotFound(
+          () => remote.deleteDecision(serverId, updatedAt: d.updatedAt));
+      log.accepted();
       // Nothing can bring back a deleted decision on the device, so it can go.
       await local.deleteDecisionPermanently(d.localId!);
       return;
     }
 
     final tagIds = await _tagServerIds(d);
-    final RemoteDecisionIds ids;
+    var sent = d;
+    RemoteDecisionIds ids;
     if (d.serverId == null) {
       ids = await remote.createDecision(d, tagServerIds: tagIds);
+      if (d.outcome != null || d.updatedAt != d.createdAt) {
+        // Store the ids first: if the update fails, the pull must recognise
+        // the server's copy instead of adding it as another decision.
+        await _afterSent(d, ids, whole: false);
+        sent = d.copyWith(serverId: ids.id, options: _withIds(d.options, ids));
+        ids = await remote.updateDecision(sent, tagServerIds: tagIds);
+      }
     } else {
       try {
         ids = await remote.updateDecision(d, tagServerIds: tagIds);
       } on ApiException catch (e) {
-        if (e.statusCode != 404) rethrow;
+        if (!e.isNotFound) rethrow;
         // The server has no record of it (e.g. its database was reset, or
         // the fake server restarted): send it again as new.
         await _forget(d.localId!);
@@ -229,7 +238,26 @@ class SyncRepositoryImpl implements SyncRepository {
       }
     }
     log.accepted();
-    await _afterSent(d, ids);
+    await _afterSent(sent, ids);
+  }
+
+  /// The server id of a deleted decision the device has none for. The server
+  /// may still have it, from a create whose reply was lost: creating it again
+  /// returns that copy. If it never arrived, this creates an empty one, so the
+  /// student's text isn't sent just to be deleted.
+  Future<String> _serverIdToDelete(Decision d) async {
+    final ids = await remote.createDecision(
+      d.copyWith(
+        title: 'Deleted decision',
+        context: null,
+        confidenceBefore: null,
+        scheduledReviewDate: null,
+        options: const [],
+        outcome: null,
+      ),
+      tagServerIds: const [],
+    );
+    return ids.id;
   }
 
   /// The server ids of the decision's tags. Tags are synced first, so one
@@ -247,41 +275,35 @@ class SyncRepositoryImpl implements SyncRepository {
     return ids;
   }
 
-  /// Stores the server ids after a create or update, keeping any change the
-  /// student made while the request was out.
-  Future<void> _afterSent(Decision sent, RemoteDecisionIds ids) async {
-    List<DecisionOption> withIds(List<DecisionOption> options) => [
-          for (final o in options)
-            o.copyWith(serverId: ids.optionIds[o.key] ?? o.serverId),
-        ];
+  static List<DecisionOption> _withIds(
+          List<DecisionOption> options, RemoteDecisionIds ids) =>
+      [
+        for (final o in options)
+          o.copyWith(serverId: ids.optionIds[o.key] ?? o.serverId),
+      ];
 
+  /// Stores the server ids after a create or update, keeping any change the
+  /// student made while the request was out. [whole] is false when the server
+  /// doesn't have all of [sent] yet.
+  Future<void> _afterSent(
+    Decision sent,
+    RemoteDecisionIds ids, {
+    bool whole = true,
+  }) async {
     final latest = await local.getDecision(sent.localId!);
-    if (latest == null) {
-      // A new decision deleted on the device while it was being created: the
-      // delete removed it outright, but the server has it now. Keep a hidden
-      // copy so the next sync deletes it there too.
-      final now = _now();
-      await local.putDecision(sent.copyWith(
-        serverId: ids.id,
-        options: withIds(sent.options),
-        deletedAt: now,
-        updatedAt: now,
-        syncStatus: SyncStatus.pendingDelete,
-      ));
-      return;
-    }
+    if (latest == null) return;
 
     final SyncStatus status;
     if (latest.syncStatus == SyncStatus.pendingDelete) {
       status = SyncStatus.pendingDelete; // Deleted meanwhile: delete it there
-    } else if (latest.updatedAt != sent.updatedAt) {
-      status = SyncStatus.pendingUpdate; // Edited meanwhile: send that next
+    } else if (!whole || latest.updatedAt != sent.updatedAt) {
+      status = SyncStatus.pendingUpdate; // Something is left to send
     } else {
       status = SyncStatus.synced;
     }
     await local.putDecision(latest.copyWith(
       serverId: ids.id,
-      options: withIds(latest.options),
+      options: _withIds(latest.options, ids),
       syncStatus: status,
     ));
   }
@@ -519,7 +541,7 @@ class SyncRepositoryImpl implements SyncRepository {
           await _keepServerVersion(d, conflict.serverCopy);
           log.serverVersionsKept.add(d.title);
         } on ApiException catch (error) {
-          if (error.statusCode != 404) rethrow;
+          if (!error.isNotFound) rethrow;
           // The server has no record of the decision: the next sync sends
           // both again as new.
           log.reachedServer = true;
@@ -555,7 +577,7 @@ class SyncRepositoryImpl implements SyncRepository {
     try {
       await request();
     } on ApiException catch (e) {
-      if (e.statusCode != 404) rethrow;
+      if (!e.isNotFound) rethrow;
     }
   }
 }

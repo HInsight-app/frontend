@@ -121,41 +121,6 @@ void main() {
     expect(ids.optionIds, {'k-1': 'o-1', 'k-2': 'o-2'});
   });
 
-  test('a decision committed before its first sync is sent again with its outcome',
-      () async {
-    server.reply = (request) => (request.path == '/decisions' ? 201 : 200,
-        serverDecision(outcome: {
-          'decision_id': 'd-1',
-          'chosen_option_id': 'o-2',
-          'decided_at': '2026-11-04T10:00:00+07:00',
-        }));
-
-    final ids = await api.createDecision(
-        committed.copyWith(serverId: null), tagServerIds: const []);
-
-    expect([for (final r in server.requests) r.path],
-        ['/decisions', '/decisions/d-1/sync']);
-    final sync = server.lastRequest.data as Map;
-    expect(sync['local_updated_at'], '2026-11-04T03:05:00.000Z');
-    expect(sync['options'], [
-      {
-        'id': 'o-1',
-        'client_key': 'k-1',
-        'title': 'Data Mining',
-        'pros': 'Thesis topic\nGood lecturer',
-        'cons': null,
-      },
-      {'id': 'o-2', 'client_key': 'k-2', 'title': 'Game Design', 'pros': null, 'cons': 'Far'},
-    ]);
-    expect(sync['outcome'], {
-      'chosen_option_id': 'o-2',
-      'chosen_option_key': 'k-2',
-      'commitment_note': 'Fun',
-      'decided_at': '2026-11-04T03:00:00.000Z',
-    });
-    expect(ids.optionIds, {'k-1': 'o-1', 'k-2': 'o-2'});
-  });
-
   test('POST /decisions/{id}/sync sends the whole decision with local_updated_at',
       () async {
     server.body = serverDecision();
@@ -269,6 +234,49 @@ void main() {
     await api.deleteTag('t-1');
     expect(server.lastRequest.method, 'POST');
     expect(server.lastRequest.path, '/tags/t-1/delete');
+  });
+
+  test("a delete reply that isn't the backend's is an error, not a success",
+      () async {
+    final unreadable = throwsA(isA<ApiException>()
+        .having((e) => e.message, 'message', contains('could not read')));
+
+    for (final body in ['<html>Log in to Wi-Fi</html>', '', null]) {
+      server.body = body;
+      await expectLater(
+          api.deleteDecision('d-1', updatedAt: created), unreadable,
+          reason: '$body');
+      await expectLater(api.deleteTag('t-1'), unreadable, reason: '$body');
+    }
+  });
+
+  test("only the backend's own 404 means it doesn't have the record", () async {
+    Future<ApiException> failure(Object? body) async {
+      server
+        ..status = 404
+        ..body = body;
+      try {
+        await api.deleteDecision('d-1', updatedAt: created);
+      } on ApiException catch (e) {
+        return e;
+      }
+      fail('no error for $body');
+    }
+
+    expect((await failure({'error': 'Decision not found'})).isNotFound, isTrue);
+    expect((await failure({'message': 'Not Found'})).isNotFound, isFalse);
+    expect((await failure('<html>404</html>')).isNotFound, isFalse);
+  });
+
+  test('only an AI check may take long', () async {
+    server.body = {'id': 'i-1', 'model_version': 'm', 'insight_text': 't',
+      'generated_at': '2026-11-04T03:00:00Z'};
+    await api.requestInsight('d-1', TriggerContext.preDecision);
+    expect(server.lastRequest.receiveTimeout, const Duration(seconds: 60));
+
+    await api.deleteTag('t-1');
+    expect(server.lastRequest.receiveTimeout,
+        isNot(const Duration(seconds: 60)));
   });
 
   test('an evaluation is sent with the scores and notes', () async {
@@ -406,6 +414,20 @@ void main() {
         reason: '$status',
       );
     }
+  });
+
+  test('a server without the AI route says so plainly', () async {
+    server
+      ..status = 404
+      ..body = {'message': 'Not Found'};
+
+    await expectLater(
+      api.requestInsight('d-1', TriggerContext.preDecision),
+      throwsA(isA<ApiException>()
+          .having((e) => e.statusCode, 'statusCode', 404)
+          .having((e) => e.message, 'message',
+              allOf(contains('AI'), isNot(contains('404'))))),
+    );
   });
 
   test("a reply the app can't read is a clear error, not a crash", () async {

@@ -142,14 +142,16 @@ class RemoteInsight {
 }
 
 /// The backend's decision and tag endpoints, all POST except reads.
-/// DioDecisionRemoteDataSource calls the real ones (DECISION_API=live in
-/// .env); FakeDecisionRemoteDataSource stands in for them by default.
+/// DioDecisionRemoteDataSource calls the real ones;
+/// FakeDecisionRemoteDataSource stands in for them in tests, in the web preview
+/// and with DECISION_API=fake in .env.
 ///
 /// Failures throw an ApiException; a 409 on a decision throws a
 /// DecisionConflictException.
 abstract class DecisionRemoteDataSource {
-  /// POST /decisions, with its outcome when it was committed before its
-  /// first sync. [tagServerIds] are the server ids of its tags.
+  /// POST /decisions. Safe to repeat: the server answers with the copy it
+  /// saved first. It ignores the outcome and any edit since, so those need an
+  /// [updateDecision]. [tagServerIds] are the server ids of its tags.
   Future<RemoteDecisionIds> createDecision(
     Decision decision, {
     required List<String> tagServerIds,

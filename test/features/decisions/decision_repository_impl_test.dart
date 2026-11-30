@@ -144,9 +144,12 @@ void main() {
   });
 
   group('deleting', () {
-    test('a decision never synced is removed completely', () async {
+    test('a decision never synced is hidden, then removed by the sync', () async {
       final d = await repo.createDecision(twoOptions);
       await repo.deleteDecision(d.localId!);
+      expect(await repo.watchDecisions().first, isEmpty);
+
+      await repo.sync.syncPendingChanges();
       expect(await local.getDecision(d.localId!), isNull);
     });
 

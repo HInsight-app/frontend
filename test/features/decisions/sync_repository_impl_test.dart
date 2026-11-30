@@ -26,6 +26,9 @@ class _HookedServer extends FakeDecisionRemoteDataSource {
   Future<void> Function(Tag sent)? whileSendingTag;
   ApiException? tagError;
   ApiException? pullError;
+  ApiException? updateError;
+  bool loseCreateReply = false;
+  final createdTitles = <String>[];
   final pulledSince = <DateTime?>[];
 
   Future<void> _before(Decision d) async {
@@ -40,7 +43,13 @@ class _HookedServer extends FakeDecisionRemoteDataSource {
     required List<String> tagServerIds,
   }) async {
     await _before(decision);
-    return super.createDecision(decision, tagServerIds: tagServerIds);
+    createdTitles.add(decision.title);
+    final ids = await super.createDecision(decision, tagServerIds: tagServerIds);
+    if (loseCreateReply) {
+      loseCreateReply = false;
+      throw FakeDecisionRemoteDataSource.offline;
+    }
+    return ids;
   }
 
   @override
@@ -49,6 +58,7 @@ class _HookedServer extends FakeDecisionRemoteDataSource {
     required List<String> tagServerIds,
   }) async {
     await _before(decision);
+    if (updateError != null) throw updateError!;
     return super.updateDecision(decision, tagServerIds: tagServerIds);
   }
 
@@ -326,6 +336,26 @@ void main() {
       expect(await local.getDecision(d.localId!), isNull);
     });
 
+    test("a delete the server didn't confirm is tried again", () async {
+      for (final unconfirmed in [
+        ApiException.unreadable,
+        const ApiException('Wrong server', statusCode: 404),
+      ]) {
+        final d = await synced(draft.copyWith(title: '$unconfirmed'));
+        later();
+        await repo.deleteDecision(d.localId!);
+        server.failWith = unconfirmed;
+
+        await sync.syncPendingChanges();
+        expect((await stored(d)).syncStatus, SyncStatus.pendingDelete);
+
+        server.failWith = null;
+        await sync.syncPendingChanges();
+        expect(await local.getDecision(d.localId!), isNull);
+        expect(server.serverCopy(d.serverId!)!.deletedAt, isNotNull);
+      }
+    });
+
     test('409: a newer change on the server brings the decision back',
         () async {
       final d = await synced();
@@ -382,6 +412,101 @@ void main() {
       expect(after.syncStatus, SyncStatus.synced);
       expect(server.serverCopy(after.serverId!)!.title, 'Edited');
     });
+  });
+
+  group('a create whose reply was lost', () {
+    /// A decision the server has, though the phone never heard back.
+    Future<Decision> lostReply() async {
+      final d = await repo.createDecision(draft);
+      server.loseCreateReply = true;
+      final report = await sync.syncPendingChanges();
+      expect(report.offline, isTrue);
+      expect((await stored(d)).serverId, isNull);
+      later();
+      return d;
+    }
+
+    Future<RemoteDecision> onlyServerCopy() async =>
+        (await server.pullDecisions()).single;
+
+    test('an edit made before the retry is kept, on both sides', () async {
+      final d = await lostReply();
+      await repo.updateDecision(
+          d.localId!,
+          draft.copyWith(title: 'Edited', options: const [
+            OptionDraft(title: 'Data Mining'),
+            OptionDraft(title: 'Ethics'),
+          ]));
+
+      final report = await sync.syncPendingChanges();
+
+      expect(report.failures, isEmpty);
+      expect(report.remaining, 0);
+      final phone = (await repo.watchDecisions().first).single;
+      expect(phone.title, 'Edited');
+      expect([for (final o in phone.options) o.title], ['Data Mining', 'Ethics']);
+      expect(phone.options.every((o) => o.serverId != null), isTrue);
+      final copy = await onlyServerCopy();
+      expect(copy.title, 'Edited');
+      expect([for (final o in copy.options) o.title], ['Data Mining', 'Ethics']);
+    });
+
+    test('a commitment made before the retry is kept, on both sides', () async {
+      final d = await lostReply();
+      await repo.commitDecision(d.localId!,
+          chosenOptionKey: d.options.last.key);
+
+      await sync.syncPendingChanges();
+
+      final phone = await stored(d);
+      expect(phone.syncStatus, SyncStatus.synced);
+      expect((await onlyServerCopy()).outcome!.chosenOptionId,
+          phone.options.last.serverId);
+    });
+
+    test('a deletion made before the retry is kept, on both sides', () async {
+      final d = await lostReply();
+      await repo.deleteDecision(d.localId!);
+
+      await sync.syncPendingChanges();
+      await sync.syncPendingChanges();
+
+      expect(await repo.watchDecisions().first, isEmpty);
+      expect(await local.getDecision(d.localId!), isNull);
+      expect((await onlyServerCopy()).deletedAt, isNotNull);
+    });
+
+    test('a refused edit waits without adding the decision twice', () async {
+      final d = await lostReply();
+      await repo.updateDecision(d.localId!, draft.copyWith(title: 'Edited'));
+      server.updateError = const ApiException('Broken', statusCode: 500);
+
+      await sync.syncPendingChanges();
+      expect((await repo.watchDecisions().first).single.title, 'Edited');
+
+      server.updateError = null;
+      await sync.syncPendingChanges();
+      expect((await repo.watchDecisions().first).single.title, 'Edited');
+      expect((await onlyServerCopy()).title, 'Edited');
+    });
+  });
+
+  test('a decision deleted before it was ever sent keeps its text private',
+      () async {
+    final d = await repo.createDecision(draft);
+    await repo.commitDecision(d.localId!, chosenOptionKey: d.options.first.key);
+    await repo.deleteDecision(d.localId!);
+
+    final report = await sync.syncPendingChanges();
+
+    expect(report.remaining, 0);
+    expect(await local.getDecision(d.localId!), isNull);
+    expect(server.createdTitles, isNot(contains('Pick an elective')));
+    for (final copy in await server.pullDecisions()) {
+      expect(copy.deletedAt, isNotNull);
+      expect(copy.context, isNull);
+      expect(copy.options, isEmpty);
+    }
   });
 
   group('failures', () {

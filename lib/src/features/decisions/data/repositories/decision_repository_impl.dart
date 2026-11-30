@@ -131,11 +131,8 @@ class DecisionRepositoryImpl implements DecisionRepository {
   @override
   Future<void> deleteDecision(int localId) async {
     final d = await _requireDecision(localId);
-    if (d.syncStatus == SyncStatus.pendingCreate) {
-      // Never reached the server, so there is nothing to tell it.
-      await local.deleteDecisionPermanently(localId);
-      return;
-    }
+    // Also when it has no server id: the server may have it, if the reply to
+    // its create was lost.
     final now = _now();
     await local.putDecision(d.copyWith(
       deletedAt: now,
@@ -255,7 +252,7 @@ class DecisionRepositoryImpl implements DecisionRepository {
       try {
         result = await remote.requestInsight(serverId, trigger);
       } on ApiException catch (e) {
-        if (e.statusCode != 404) rethrow;
+        if (!e.isNotFound) rethrow;
         // The server has no record of the decision (its database was reset,
         // or the fake server restarted with the app): send it again and ask
         // once more.

@@ -8,8 +8,8 @@ import '../../domain/entities/decision_enums.dart';
 import '../../domain/entities/evaluation.dart';
 import 'decision_remote_data_source.dart';
 
-/// Stands in for the backend, the default unless .env has DECISION_API=live.
-/// It keeps "server" copies in memory (so they are gone when the app
+/// Stands in for the backend in tests, in the web preview and with
+/// DECISION_API=fake in .env. It keeps "server" copies in memory (so they are gone when the app
 /// restarts) and follows the backend's sync rules, including last-write-wins
 /// with 409 Conflict and pulls by server time. Insights are samples made from
 /// simple rules, clearly labelled as such: it is not the AI.
@@ -23,6 +23,7 @@ class FakeDecisionRemoteDataSource implements DecisionRemoteDataSource {
   final DateTime Function() _now;
 
   final _decisions = <String, _StoredDecision>{};
+  final _created = <(String, int?, DateTime), String>{}; // Idempotency keys
   final _evaluations = <String, Evaluation>{}; // By decision id
   final _tags = <String, Tag>{};
 
@@ -34,7 +35,8 @@ class FakeDecisionRemoteDataSource implements DecisionRemoteDataSource {
     isConnectionProblem: true,
   );
 
-  static const _notFound = ApiException('Not found', statusCode: 404);
+  static const _notFound =
+      ApiException('Not found', statusCode: 404, isNotFound: true);
 
   Future<void> _call() async {
     await Future<void>.delayed(latency);
@@ -82,7 +84,20 @@ class FakeDecisionRemoteDataSource implements DecisionRemoteDataSource {
     required List<String> tagServerIds,
   }) async {
     await _call();
-    return _store(decision, newUuidV4(), tagServerIds);
+    final key = (decision.userId, decision.localId, decision.createdAt);
+    final first = _decisions[_created[key]]?.decision;
+    if (first != null) {
+      return RemoteDecisionIds(
+        id: first.serverId!,
+        optionIds: {for (final o in first.options) o.key: o.serverId!},
+      );
+    }
+    final id = _created[key] = newUuidV4();
+    return _store(
+      decision.copyWith(outcome: null, updatedAt: decision.createdAt),
+      id,
+      tagServerIds,
+    );
   }
 
   @override
@@ -266,6 +281,7 @@ class FakeDecisionRemoteDataSource implements DecisionRemoteDataSource {
   @visibleForTesting
   void reset() {
     _decisions.clear();
+    _created.clear();
     _evaluations.clear();
     _tags.clear();
   }
