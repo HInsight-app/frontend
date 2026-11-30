@@ -115,10 +115,11 @@ final goRouterProvider = Provider<GoRouter>((ref) {
           ),
         ],
       ),
-      GoRoute(
-        path: '/sandbox',
-        builder: (context, state) => const SandboxPage(),
-      ),
+      if (kDebugMode)
+        GoRoute(
+          path: '/sandbox',
+          builder: (context, state) => const SandboxPage(),
+        ),
       GoRoute(
         path: '/login',
         builder: (context, state) => const LoginPage(),

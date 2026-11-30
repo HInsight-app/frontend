@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -46,11 +47,12 @@ class HomePage extends ConsumerWidget {
     return Scaffold(
       appBar: BrandAppBar(
         actions: [
-          IconButton(
-            tooltip: 'Component sandbox',
-            icon: Icon(Icons.settings_outlined, color: colorScheme.primary),
-            onPressed: () => context.push('/sandbox'),
-          ),
+          if (kDebugMode)
+            IconButton(
+              tooltip: 'Component sandbox',
+              icon: Icon(Icons.settings_outlined, color: colorScheme.primary),
+              onPressed: () => context.push('/sandbox'),
+            ),
           IconButton(
             tooltip: 'Log out',
             icon: Icon(Icons.logout_rounded, color: colorScheme.primary),
