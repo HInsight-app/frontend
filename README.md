@@ -58,6 +58,8 @@ dart run build_runner build -d
 ```
 *Note: Whenever you modify a `.dart` file that uses `@freezed`, `@JsonSerializable`, or Isar collections, you must re-run the `build_runner` command to update the generated code.*
 
+*Note: the app saves decisions to the backend at `BASE_URL`, and AI checks run there. To try the app without a backend, add `DECISION_API=fake` to `.env`: decisions then go to a built-in fake server whose AI results are samples. Never build a release for testers with it. `.env` is bundled into the app, so rebuild after changing it. If a phone has used the fake server, clear the app's data before switching it to the backend.*
+
 *Note: `.env` is git-ignored but listed as an asset in `pubspec.yaml`, so the app will not build until the file exists.*
 
 *Note: `isar_generator` 3.1 pins `analyzer` to 5.x, which keeps `freezed` and `json_serializable` on their current major versions. Don't upgrade those two until Isar is upgraded or replaced.*
@@ -75,13 +77,13 @@ flutter run
 ```
 
 ### Running on Web (UI Preview Only)
-Isar does not support web. Once the app opens Isar at startup, the web build will not start at all, so treat web as a temporary way to check layouts and styling.
+Use web only to check layouts and styling. Isar does not support web and the backend does not accept browser requests, so the web preview keeps data in memory (a reload clears it), skips login in debug builds, and uses the fake server.
 
 To run the app directly in your existing Chrome browser without spawning a new, sandboxed debugging window, use the web-server configuration:
 ```bash
-flutter run -d web-server --web-port 8080
+flutter run -d web-server --web-port 8090
 ```
-Once the server starts, open your browser and navigate to `http://localhost:8080`.
+Once the server starts, open your browser and navigate to `http://localhost:8090`. (8080 is the backend's port.)
 
 ---
 

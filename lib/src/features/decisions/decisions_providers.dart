@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -21,15 +22,15 @@ final decisionLocalDataSourceProvider = Provider<DecisionLocalDataSource>(
   ),
 );
 
-/// Whether .env asks for the real backend (DECISION_API=live). Anything else,
-/// or no value, means the in-memory fake server, which tests and the web
-/// preview rely on (the backend has no CORS, so a browser can't call it).
-bool useLiveDecisionApi() =>
-    dotenv.isInitialized &&
-    dotenv.env['DECISION_API']?.trim().toLowerCase() == 'live';
+/// Whether decisions go to the real backend. They do unless .env says
+/// DECISION_API=fake, except in a browser: the backend has no CORS, so the web
+/// preview uses the fake server unless .env says DECISION_API=live.
+bool useLiveDecisionApi() {
+  final choice = dotenv.env['DECISION_API']?.trim().toLowerCase();
+  return kIsWeb ? choice == 'live' : choice != 'fake';
+}
 
-/// The fake server, or the real one through the shared Dio when
-/// DECISION_API=live.
+/// The real backend through the shared Dio, or the in-memory fake server.
 final decisionRemoteDataSourceProvider = Provider<DecisionRemoteDataSource>(
   (ref) => useLiveDecisionApi()
       ? DioDecisionRemoteDataSource(ref.watch(dioProvider))
