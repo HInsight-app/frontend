@@ -7,7 +7,12 @@ class ApiException implements Exception {
     this.message, {
     this.statusCode,
     this.isConnectionProblem = false,
+    this.isNotFound = false,
   });
+
+  /// A reply that isn't the backend's, e.g. a Wi-Fi login page.
+  static const unreadable =
+      ApiException('The server sent a reply the app could not read.');
 
   /// Reads the backend's `{"error": "..."}` body when there is one.
   factory ApiException.fromDioException(DioException e) {
@@ -26,10 +31,12 @@ class ApiException implements Exception {
         );
       case DioExceptionType.badResponse:
         final status = e.response?.statusCode;
+        final backendMessage = _backendMessage(e.response?.data);
         return ApiException(
-          _backendMessage(e.response?.data) ??
+          backendMessage ??
               'Something went wrong (error $status). Please try again.',
           statusCode: status,
+          isNotFound: status == 404 && backendMessage != null,
         );
       case DioExceptionType.cancel:
         return const ApiException('The request was cancelled.');
@@ -47,6 +54,10 @@ class ApiException implements Exception {
   /// True when the server couldn't be reached at all (offline or timed out),
   /// as opposed to the server answering with an error.
   final bool isConnectionProblem;
+
+  /// True when the backend itself says it doesn't have the record. A 404
+  /// without its error message is a missing route or some other server.
+  final bool isNotFound;
 
   static String? _backendMessage(Object? body) {
     if (body is Map && body['error'] is String) {

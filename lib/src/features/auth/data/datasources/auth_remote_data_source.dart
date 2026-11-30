@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import '../../../../core/network/api_exception.dart';
 import '../models/auth_response.dart';
 
 abstract class AuthRemoteDataSource {
@@ -18,7 +19,7 @@ class AuthRemoteDataSourceImpl implements AuthRemoteDataSource {
   @override
   Future<AuthResponse> login(
       String email, String password, bool remember) async {
-    final response = await dio.post(
+    final response = await dio.post<Object?>(
       '/auth/login',
       data: {
         'email': email,
@@ -27,13 +28,13 @@ class AuthRemoteDataSourceImpl implements AuthRemoteDataSource {
       },
     );
 
-    return AuthResponse.fromJson(response.data);
+    return _session(response.data);
   }
 
   @override
   Future<AuthResponse> register(
       String displayName, String email, String password, bool remember) async {
-    final response = await dio.post(
+    final response = await dio.post<Object?>(
       '/auth/register',
       data: {
         'display_name': displayName,
@@ -43,7 +44,15 @@ class AuthRemoteDataSourceImpl implements AuthRemoteDataSource {
       },
     );
 
-    return AuthResponse.fromJson(response.data);
+    return _session(response.data);
+  }
+
+  static AuthResponse _session(Object? body) {
+    try {
+      return AuthResponse.fromJson(body as Map<String, dynamic>);
+    } on TypeError {
+      throw ApiException.unreadable;
+    }
   }
 
   @override

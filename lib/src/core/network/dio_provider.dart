@@ -20,6 +20,26 @@ final baseUrlProvider = Provider<String>((ref) {
   return url;
 });
 
+/// Whether the server works, as far as its /health shows. Without the shared
+/// Dio's interceptors, so a check can't end a session or start another check.
+final serverHealthCheckProvider = Provider<Future<bool> Function()>((ref) {
+  final dio = Dio(BaseOptions(
+    baseUrl: ref.watch(baseUrlProvider),
+    connectTimeout: const Duration(seconds: 5),
+    receiveTimeout: const Duration(seconds: 5),
+  ));
+  ref.onDispose(dio.close);
+  return () async {
+    try {
+      final body = (await dio.get<Object?>('/health')).data;
+      return body is Map && body['status'] == 'healthy';
+    } on DioException catch (e) {
+      // A 4xx says nothing about the server's health.
+      return (e.response?.statusCode ?? 500) < 500;
+    }
+  };
+});
+
 /// The one HTTP client every repository uses. It sends the login token,
 /// signs the user out when the backend says the session has ended (the
 /// router then shows the login page), and notices when the server can or
@@ -28,8 +48,7 @@ final dioProvider = Provider<Dio>((ref) {
   final dio = Dio(BaseOptions(
     baseUrl: ref.watch(baseUrlProvider),
     connectTimeout: const Duration(seconds: 10),
-    // Generous because AI analysis waits on Gemini.
-    receiveTimeout: const Duration(seconds: 60),
+    receiveTimeout: const Duration(seconds: 15),
     contentType: Headers.jsonContentType,
   ));
 
@@ -38,6 +57,7 @@ final dioProvider = Provider<Dio>((ref) {
       tokenStorage: ref.watch(tokenStorageProvider),
       onUnauthorized: () =>
           ref.read(authControllerProvider.notifier).onSessionExpired(),
+      isServerHealthy: () => ref.read(serverHealthCheckProvider)(),
     ))
     ..add(ConnectivityInterceptor(
       onOnline: () => ref.read(connectionStatusProvider.notifier).reportOnline(),

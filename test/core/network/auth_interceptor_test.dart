@@ -12,6 +12,7 @@ FakeHttpAdapter _session401() =>
 void main() {
   late TokenStorage tokens;
   late int unauthorizedCalls;
+  late bool serverHealthy;
 
   Dio dioAnswering(FakeHttpAdapter adapter) {
     return Dio(BaseOptions(baseUrl: 'https://api.test'))
@@ -19,6 +20,7 @@ void main() {
       ..interceptors.add(AuthInterceptor(
         tokenStorage: tokens,
         onUnauthorized: () => unauthorizedCalls++,
+        isServerHealthy: () async => serverHealthy,
       ));
   }
 
@@ -26,6 +28,7 @@ void main() {
     FlutterSecureStorage.setMockInitialValues({TokenStorage.tokenKey: 'abc123'});
     tokens = TokenStorage(const FlutterSecureStorage());
     unauthorizedCalls = 0;
+    serverHealthy = true;
   });
 
   test('sends the saved token as a Bearer header', () async {
@@ -66,6 +69,26 @@ void main() {
     final dio = dioAnswering(_session401());
 
     await expectLater(dio.post('/auth/login'), throwsA(isA<DioException>()));
+    expect(await tokens.read(), 'abc123');
+    expect(unauthorizedCalls, 0);
+  });
+
+  test('a 401 from a server in trouble keeps the session and says so',
+      () async {
+    serverHealthy = false;
+    final dio = dioAnswering(_session401());
+
+    for (final path in ['/decisions', '/auth/login']) {
+      Object? error;
+      try {
+        await dio.get<Object?>(path);
+      } on DioException catch (e) {
+        error = e;
+      }
+      final shown = ApiException.fromDioException(error! as DioException);
+      expect(shown.message, contains('server is having problems'));
+      expect(shown.statusCode, isNot(401));
+    }
     expect(await tokens.read(), 'abc123');
     expect(unauthorizedCalls, 0);
   });

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -29,6 +31,39 @@ void main() {
     );
   });
 
+  test('gives up on a server that hangs after 15 seconds', () {
+    dotenv.loadFromString(envString: 'BASE_URL=http://10.0.2.2:8080');
+
+    expect(container.read(dioProvider).options.receiveTimeout,
+        const Duration(seconds: 15));
+  });
+
+  test('the server counts as in trouble only when /health shows it', () async {
+    final backend = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    var reply = (200, '{"status":"healthy"}');
+    backend.listen((request) {
+      expect(request.uri.path, '/health');
+      request.response
+        ..statusCode = reply.$1
+        ..headers.contentType = ContentType.json
+        ..write(reply.$2);
+      request.response.close();
+    });
+    dotenv.loadFromString(envString: 'BASE_URL=http://127.0.0.1:${backend.port}');
+    final healthy = container.read(serverHealthCheckProvider);
+
+    expect(await healthy(), isTrue);
+    reply = (500, '{"status":"unhealthy","error":"database unreachable"}');
+    expect(await healthy(), isFalse);
+    reply = (200, '"Log in to Wi-Fi"');
+    expect(await healthy(), isFalse);
+    reply = (404, '{"message":"Not Found"}');
+    expect(await healthy(), isTrue, reason: 'no /health: nothing to go by');
+
+    await backend.close(force: true);
+    expect(await healthy(), isFalse);
+  });
+
   test('the shared Dio uses BASE_URL and the auth interceptor', () {
     dotenv.loadFromString(envString: 'BASE_URL=http://10.0.2.2:8080');
 
@@ -44,6 +79,7 @@ void main() {
     final signedIn = ProviderContainer(overrides: [
       authRepositoryProvider
           .overrideWithValue(FakeAuthRepository(savedUser: testUser)),
+      serverHealthCheckProvider.overrideWithValue(() async => true),
     ]);
     addTearDown(signedIn.dispose);
     expect(await signedIn.read(authControllerProvider.future), testUser);
