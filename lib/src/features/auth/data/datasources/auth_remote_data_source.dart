@@ -1,13 +1,16 @@
 import 'package:dio/dio.dart';
+import '../../../../core/network/api_exception.dart';
 import '../models/auth_response.dart';
 
-// The Interface
 abstract class AuthRemoteDataSource {
   Future<AuthResponse> login(String email, String password, bool remember);
-  Future<AuthResponse> register(String name, String email, String password);
+  Future<AuthResponse> register(
+      String displayName, String email, String password, bool remember);
+
+  /// Ends the session on the server. AuthInterceptor sends its token.
+  Future<void> logout();
 }
 
-// The Implementation
 class AuthRemoteDataSourceImpl implements AuthRemoteDataSource {
   final Dio dio;
 
@@ -16,7 +19,7 @@ class AuthRemoteDataSourceImpl implements AuthRemoteDataSource {
   @override
   Future<AuthResponse> login(
       String email, String password, bool remember) async {
-    final response = await dio.post(
+    final response = await dio.post<Object?>(
       '/auth/login',
       data: {
         'email': email,
@@ -25,23 +28,33 @@ class AuthRemoteDataSourceImpl implements AuthRemoteDataSource {
       },
     );
 
-    // Converts the raw JSON into your Freezed object
-    return AuthResponse.fromJson(response.data);
+    return _session(response.data);
   }
 
   @override
   Future<AuthResponse> register(
-      String name, String email, String password) async {
-    // NOTE: Replace '/register' with your backend's actual endpoint path
-    final response = await dio.post(
+      String displayName, String email, String password, bool remember) async {
+    final response = await dio.post<Object?>(
       '/auth/register',
       data: {
-        'display_name': name,
+        'display_name': displayName,
         'email': email,
         'password': password,
+        'remember': remember,
       },
     );
 
-    return AuthResponse.fromJson(response.data);
+    return _session(response.data);
   }
+
+  static AuthResponse _session(Object? body) {
+    try {
+      return AuthResponse.fromJson(body as Map<String, dynamic>);
+    } on TypeError {
+      throw ApiException.unreadable;
+    }
+  }
+
+  @override
+  Future<void> logout() => dio.post<void>('/auth/logout');
 }

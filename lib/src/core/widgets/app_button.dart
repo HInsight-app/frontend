@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
+import '../theme/app_theme.dart';
+
 enum ButtonType { primary, secondary, outline }
 
 class AppButton extends StatelessWidget {
@@ -21,39 +23,39 @@ class AppButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Define colors based on the requested type using your specific dark palette
+    // Define colors based on the requested type, using the AppTheme colour scheme
+    final colors = Theme.of(context).colorScheme;
     Color bgColor;
     Color fgColor;
     BorderSide border = BorderSide.none;
 
     switch (type) {
       case ButtonType.primary:
-        bgColor = const Color(0xFFBB86FC); // Primary Purple
-        fgColor = const Color(0xFF1E1E1E); // Dark text for contrast
+        bgColor = colors.primaryContainer; // CTA lavender
+        fgColor = colors.onPrimaryContainer; // Dark text for contrast
         break;
       case ButtonType.secondary:
-        bgColor = const Color(0xFF2C2C2C); // Surface Dark grey
-        fgColor = const Color(0xFFEEEEEE); // White text
+        bgColor = colors.secondary; // Dark purple fill
+        fgColor = colors.onSecondary; // White text
         break;
       case ButtonType.outline:
         bgColor = Colors.transparent;
-        fgColor = const Color(0xFFEEEEEE); // White text
-        border = const BorderSide(
-            color: Color(0xFF2C2C2C), width: 2.0); // Surface Dark border
+        fgColor = colors.onSurface; // White text
+        border = BorderSide(color: colors.outline); // Border colour
         break;
     }
 
     return SizedBox(
       width:
           double.infinity, // Buttons stretch to fill their container by default
-      height: 52,
+      height: AppTheme.buttonHeight,
       child: ElevatedButton(
         style: ElevatedButton.styleFrom(
           backgroundColor: bgColor,
           foregroundColor: fgColor,
           elevation: 0,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(AppTheme.controlRadius),
             side: border,
           ),
         ),
@@ -75,13 +77,10 @@ class AppButton extends StatelessWidget {
                     FaIcon(icon, size: 20),
                     const SizedBox(width: 8),
                   ],
-                  Text(
-                    text,
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
+                  // Font, size (16) and weight (bold) come from the button theme.
+                  // Flexible lets a long label (or large system text) wrap
+                  // instead of overflowing the button.
+                  Flexible(child: Text(text, textAlign: TextAlign.center)),
                 ],
               ),
       ),
