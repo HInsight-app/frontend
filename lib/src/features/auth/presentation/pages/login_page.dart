@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:go_router/go_router.dart';
 
 import 'package:hinsight/core.dart';
@@ -132,33 +131,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                 onPressed: _login,
               ),
 
-              const SizedBox(height: 24),
-              Row(
-                children: [
-                  const Expanded(child: Divider()),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16.0),
-                    child: Text('OR',
-                        style: Theme.of(context).textTheme.bodySmall),
-                  ),
-                  const Expanded(child: Divider()),
-                ],
-              ),
-
-              const SizedBox(height: 24),
-
-              // --- GOOGLE LOGIN BUTTON ---
-              // The paper (III-D) requires Google sign-in, but it needs a
-              // backend endpoint and Google OAuth client IDs first.
-              AppButton(
-                  type: ButtonType.outline,
-                  icon: FontAwesomeIcons.google,
-                  text: 'Continue with Google',
-                  onPressed: () => showAppSnackBar(
-                        ScaffoldMessenger.of(context),
-                        "Google sign-in isn't available yet. Please use your email.",
-                      )),
-              const SizedBox(height: 64),
+              const SizedBox(height: 32),
 
               // --- ROUTE TO REGISTER ---
               Row(
