@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The backend has no HTTPS yet, and Android blocks plain HTTP by default.
+     Allow it for the backend's host only; everything else stays HTTPS-only. -->
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">hi-insight.duckdns.org</domain>
+    </domain-config>
+</network-security-config>
